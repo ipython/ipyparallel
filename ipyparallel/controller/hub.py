@@ -824,6 +824,9 @@ class Hub(LoggingConfigurable):
         try:
             rec = self.db.get_record(msg_id)
         except KeyError:
+            if msg_id in self.all_completed:
+                # The result was removed before this output arrived.
+                return
             rec = None
 
         # stream
@@ -1395,9 +1398,7 @@ class Hub(LoggingConfigurable):
             try:
                 matches = self.db.find_records(dict(msg_id={'$in': msg_ids}))
                 # turn match list into dict, for faster lookup
-                records = {}
-                for rec in matches:
-                    records[rec['msg_id']] = rec
+                records = {rec['msg_id']: rec for rec in matches}
             except Exception:
                 content = error.wrap_exception()
                 self.log.exception("Failed to get results")
@@ -1412,24 +1413,38 @@ class Hub(LoggingConfigurable):
         else:
             records = {}
         for msg_id in msg_ids:
-            if msg_id in self.pending:
+            rec = records.get(msg_id)
+            is_completed = msg_id in self.all_completed or (
+                rec is not None and rec.get('completed') is not None
+            )
+            if msg_id in self.pending or (rec is not None and not is_completed):
                 pending.append(msg_id)
-            elif msg_id in self.all_completed:
+            elif is_completed and statusonly:
                 completed.append(msg_id)
-                if not statusonly:
-                    c, bufs = self._extract_record(records[msg_id])
-                    content[msg_id] = c
-                    buffers.extend(bufs)
-            elif msg_id in records:
-                if rec['completed']:
-                    completed.append(msg_id)
-                    c, bufs = self._extract_record(records[msg_id])
-                    content[msg_id] = c
-                    buffers.extend(bufs)
-                else:
-                    pending.append(msg_id)
+            elif (
+                is_completed
+                and rec is not None
+                and all(
+                    rec.get(key) is not None
+                    for key in (
+                        'header',
+                        'result_header',
+                        'result_metadata',
+                        'result_content',
+                    )
+                )
+            ):
+                completed.append(msg_id)
+                c, bufs = self._extract_record(rec)
+                content[msg_id] = c
+                buffers.extend(bufs)
             else:
                 try:
+                    if is_completed:
+                        raise KeyError(
+                            f"Result for completed task {msg_id} is no longer available "
+                            "from the Hub. It may have been culled or purged."
+                        )
                     raise KeyError('No such message: ' + msg_id)
                 except Exception:
                     content = error.wrap_exception()

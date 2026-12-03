@@ -2208,6 +2208,9 @@ class Client(HasTraits):
         If status_only is False, then the actual results will be retrieved, else
         only the status of the results will be checked.
 
+        The Hub can report a task as completed after discarding its result.
+        Requesting the discarded result from the Hub raises a remote ``KeyError``.
+
         Parameters
         ----------
         msg_ids : list of msg_ids

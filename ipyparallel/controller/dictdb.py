@@ -40,7 +40,7 @@ import fnmatch
 from copy import deepcopy
 from datetime import datetime
 
-from traitlets import Dict, Float, Integer, Unicode
+from traitlets import Dict, Float, Integer, Set, Unicode
 from traitlets.config.configurable import LoggingConfigurable
 
 from ..util import ensure_timezone
@@ -108,7 +108,7 @@ class DictDB(BaseDB):
     """
 
     _records = Dict()
-    _culled_ids = set()  # set of ids which have been culled
+    _culled_ids = Set()  # set of ids which have been culled
     _buffer_bytes = Integer(0)  # running total of the bytes in the DB
 
     size_limit = Integer(
@@ -240,6 +240,9 @@ class DictDB(BaseDB):
 
     def add_record(self, msg_id, rec):
         """Add a new Task Record, by msg_id."""
+        if msg_id in self._culled_ids:
+            # A running task can be culled before its output arrives.
+            return
         if msg_id in self._records:
             raise KeyError(f"Already have msg_id {msg_id!r}")
         self._check_dates(rec)

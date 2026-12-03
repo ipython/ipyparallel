@@ -248,8 +248,23 @@ class TestClient(ClusterTestCase):
             self.client[id0]
 
     def test_result_status(self):
-        pass
-        # to be written
+        result = self.client.load_balanced_view().apply_async(lambda: 42)
+        assert result.get() == 42
+        self._wait_for_idle()
+        msg_id = result.msg_ids[0]
+        with self.connect_client() as observer:
+            assert observer.result_status([msg_id])["completed"] == [msg_id]
+            self.client.purge_hub_results(jobs=[msg_id])
+            assert observer.result_status([msg_id])["completed"] == [msg_id]
+            with pytest.raises(error.RemoteError) as exc:
+                observer.result_status([msg_id], status_only=False)
+            with pytest.raises(error.RemoteError, match="No such message"):
+                observer.result_status(["unknown-task"], status_only=False)
+        assert exc.value.ename == "KeyError"
+        assert (
+            f"Result for completed task {msg_id} is no longer available"
+            in exc.value.evalue
+        )
 
     def test_db_query_dt(self):
         """test db query by date"""

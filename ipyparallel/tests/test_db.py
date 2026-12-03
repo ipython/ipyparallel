@@ -10,13 +10,15 @@ import tempfile
 import time
 from datetime import datetime, timedelta
 from unittest import TestCase
+from unittest.mock import Mock
 
 import pytest
 from jupyter_client.session import Session
+from zmq.eventloop.zmqstream import ZMQStream
 
 from ipyparallel import util
 from ipyparallel.controller.dictdb import DictDB
-from ipyparallel.controller.hub import init_record
+from ipyparallel.controller.hub import Hub, empty_record, init_record
 from ipyparallel.controller.sqlitedb import SQLiteDB
 from ipyparallel.util import utc
 
@@ -44,6 +46,34 @@ class TaskDBTest:
             msg_ids.append(msg_id)
             self.db.add_record(msg_id, rec)
         return msg_ids
+
+    def test_iopub_without_a_result(self):
+        stream = Mock(spec=ZMQStream)
+        session = Mock(spec=Session)
+        hub = Hub(
+            db=self.db, session=session, query=stream, monitor=stream, resubmit=stream
+        )
+        request = self.session.msg("apply_request")
+        msg_id = request["msg_id"]
+        message = self.session.msg(
+            "stream", {"name": "stdout", "text": "hello"}, parent=request
+        )
+        hub.save_iopub_message([], message)
+        assert self.db.get_record(msg_id)["stdout"] == "hello"
+
+        hub.all_completed.add(msg_id)
+        query = self.session.msg(
+            "result_request", {"msg_ids": [msg_id], "status_only": False}
+        )
+        hub.get_results(b"client", query)
+        reply = session.send.call_args.kwargs["content"]
+        assert reply["status"] == "error"
+        assert reply["ename"] == "KeyError"
+        assert msg_id in reply["evalue"]
+
+        self.db.drop_record(msg_id)
+        hub.save_iopub_message([], message)
+        assert self.db.find_records({"msg_id": msg_id}) == []
 
     def test_add_record(self):
         before = self.db.get_history()
@@ -252,6 +282,22 @@ class TaskDBTest:
 class TestDictBackend(TaskDBTest, TestCase):
     def create_db(self):
         return DictDB()
+
+    def test_culled_record_stays_culled_after_late_output(self):
+        self.db = self.create_db()
+        self.db.record_limit = 2
+        self.db.cull_fraction = 0.5
+        culled = self.load_records(3)[0]
+
+        record = dict(empty_record(), msg_id=culled, stdout="hello")
+        self.db.add_record(culled, record)
+        assert self.db.find_records({"msg_id": culled}) == []
+        with self.assertRaises(KeyError):
+            self.db.get_record(culled)
+
+        other_db = self.create_db()
+        other_db.add_record(culled, record)
+        assert other_db.get_record(culled)["stdout"] == "hello"
 
     def test_cull_count(self):
         self.db = self.create_db()  # skip the load-records init from setUp
