@@ -97,7 +97,7 @@ class RoundRobinMap(Map):
         test = listOfPartitions[0]
         shape = list(test.shape)
         shape[0] = sum(p.shape[0] for p in listOfPartitions)
-        A = numpy.ndarray(shape)
+        A = numpy.empty(shape, dtype=numpy.result_type(*listOfPartitions))
         N = shape[0]
         q = len(listOfPartitions)
         for p, part in enumerate(listOfPartitions):
