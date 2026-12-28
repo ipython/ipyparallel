@@ -426,6 +426,26 @@ class TestAsyncResult(ClusterTestCase):
         assert list(amr) == expected
         assert amr.get() == expected
 
+    @pytest.mark.parametrize("chunksize", [1, 2])
+    def test_map_return_exceptions_postmortem(self, chunksize):
+        view = self.client.load_balanced_view()
+
+        def fail_on_2(n):
+            if n == 2:
+                raise ValueError("two!")
+            return n
+
+        amr = view.map_async(fail_on_2, range(6), chunksize=chunksize)
+        with raises_remote(ValueError):
+            amr.get()
+
+        results = amr.get(return_exceptions=True)
+        assert results[:2] == [0, 1]
+        assert isinstance(results[2], ipp.RemoteError)
+        assert results[3:] == list(range(2 + chunksize, 6))
+        with raises_remote(ValueError):
+            amr.get()
+
     def test_return_exceptions_postmortem(self):
         self.minimum_engines(3)
         dv = self.client[:]
