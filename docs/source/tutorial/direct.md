@@ -724,7 +724,7 @@ ZeroDivisionError: integer division or modulo by zero
 ```
 
 Sometimes you still want to get the successful subset, even when there was an error.
-Like {py:func}`asyncio.gather`, {meth}`.AsyncResult.get` and map functions accept a `return_exception` argument
+Like {py:func}`asyncio.gather`, {meth}`.AsyncResult.get` and map functions accept a `return_exceptions` argument
 (new in IPython Parallel 7.0),
 to return the Exception objects among results instead of raising the first error encountered.
 
@@ -737,6 +737,22 @@ Out[90]:
  <Remote[2]:ZeroDivisionError(division by zero)>,
  <Remote[3]:ZeroDivisionError(division by zero)>]
 ```
+
+You can also inspect a failed map without submitting the work again:
+
+```python
+view = rc.load_balanced_view()
+result = view.map_async(lambda x: 1 / x, [1, 0, 2])
+for value in result.get(return_exceptions=True):
+    if isinstance(value, Exception):
+        print("Failed:", value)
+    else:
+        print(value)
+```
+
+With the default `chunksize=1`, each input has a result or an exception.
+If you group inputs into larger chunks, a failed chunk returns one exception
+for the whole chunk, so the output can be shorter than the input.
 
 ```{versionadded} 7.0 The `return_exceptions` feature
 
